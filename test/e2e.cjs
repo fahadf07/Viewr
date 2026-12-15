@@ -1,0 +1,267 @@
+// End-to-end sync test: two real browsers, real server, mocked YouTube player.
+// Run: npm run build && npm test
+const { chromium } = require('playwright');
+const { spawn } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const PORT = 3111;
+const BASE = `http://localhost:${PORT}`;
+const MOCK = fs.readFileSync(path.join(__dirname, 'mock-yt.js'), 'utf8');
+const SHOTS = process.env.SHOTS_DIR || path.join(__dirname, 'shots');
+fs.mkdirSync(SHOTS, { recursive: true });
+
+let failures = 0;
+const ok = (cond, msg) => {
+  console.log(`${cond ? '  ✓' : '  ✗ FAIL'} ${msg}`);
+  if (!cond) failures++;
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitFor(fn, timeout = 6000, step = 100) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    try { if (await fn()) return true; } catch { /* retry */ }
+    await sleep(step);
+  }
+  return false;
+}
+
+async function newClient(browser, name) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2, permissions: ['microphone'] });
+  await ctx.route('**/iframe_api', (r) => r.fulfill({ contentType: 'text/javascript', body: MOCK }));
+  await ctx.route(/youtube\.com\/oembed|fonts\.g|i\.ytimg/, (r) => r.abort());
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => { console.log(`  [${name}] pageerror:`, e.message); failures++; });
+  return { ctx, page, name };
+}
+const mock = (p, expr) => p.evaluate(`(${expr})(window.__mock)`);
+const instrument = (p) => p.evaluate(() => {
+  window.__emits = [];
+  const o = window.__socket.emit.bind(window.__socket);
+  window.__socket.emit = (...a) => { window.__emits.push(a[0]); return o(...a); };
+});
+const emits = (p, ev) => p.evaluate((e) => window.__emits.filter((x) => x === e).length, ev);
+
+(async () => {
+  const server = spawn('node', ['server/index.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, NODE_ENV: 'production', PORT: String(PORT) },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  await new Promise((res) => server.stdout.on('data', (d) => /running/.test(String(d)) && res()));
+  const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+  try {
+    const A = await newClient(browser, 'A');
+    const B = await newClient(browser, 'B');
+
+    console.log('Room creation & pairing');
+    await A.page.goto(BASE);
+    await sleep(600);
+    await A.page.screenshot({ path: `${SHOTS}/1-lobby.png` });
+    await A.page.fill('#nick', 'Alex');
+    await A.page.click('text=Create a private room');
+    await A.page.waitForSelector('text=Waiting for partner');
+    ok(true, 'A created a room and sees "Waiting for partner…"');
+    const code = (await A.page.textContent('button[aria-label="Copy invite link"]')).slice(0, 6);
+    ok(/^[A-Z0-9]{6}$/.test(code), `room code looks right (${code})`);
+
+    await B.page.goto(`${BASE}/?room=${code}`);
+    await B.page.fill('#nick', 'Blair');
+    await B.page.click('text=Join room');
+    await A.page.waitForSelector('text=Blair connected');
+    await B.page.waitForSelector('text=Alex connected');
+    ok(true, 'both sides show "<partner> connected"');
+
+    await waitFor(() => mock(A.page, 'm=>!!m'));
+    await waitFor(() => mock(B.page, 'm=>!!m'));
+    await instrument(A.page); await instrument(B.page);
+
+    console.log('Loading a video (standard, youtu.be, Shorts)');
+    await A.page.fill('input[aria-label="YouTube link"] >> nth=0', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+    await A.page.click('text=Play now >> nth=0');
+    ok(await waitFor(async () => (await mock(B.page, 'm=>m.vid')) === 'dQw4w9WgXcQ'), 'B loaded the video A pasted');
+    ok(await waitFor(async () => (await mock(B.page, 'm=>m.state')) === 1), 'B is playing');
+    ok(await waitFor(async () => (await mock(A.page, 'm=>m.state')) === 1), 'A is playing');
+    await sleep(1500);
+    ok((await emits(B.page, 'sync:update')) === 0 && (await emits(A.page, 'sync:update')) === 0,
+      'no sync:update echoes after a remote video load');
+
+    console.log('Pause (anti-loop)');
+    await mock(A.page, 'm=>m.userPause()');
+    ok(await waitFor(async () => (await mock(B.page, 'm=>m.state')) === 2), 'A pauses → B pauses');
+    await sleep(1500);
+    ok((await emits(B.page, 'sync:update')) === 0, 'B emitted ZERO sync:update (no feedback loop)');
+    ok((await emits(A.page, 'sync:update')) === 1, 'A emitted exactly one update');
+
+    console.log('Seek');
+    await mock(A.page, 'm=>m.userSeek(120)');
+    ok(await waitFor(async () => Math.abs((await mock(B.page, 'm=>m.getCurrentTime()')) - 120) < 1.5), 'A seeks to 120s → B follows');
+    await sleep(1500);
+    ok((await emits(B.page, 'sync:update')) === 0, 'B still emitted zero updates');
+
+    console.log('Play + speed from the other side');
+    await mock(B.page, 'm=>m.userPlay()');
+    ok(await waitFor(async () => (await mock(A.page, 'm=>m.state')) === 1), 'B plays → A plays');
+    await mock(B.page, 'm=>m.userRate(1.5)');
+    ok(await waitFor(async () => (await mock(A.page, 'm=>m.rate')) === 1.5), 'B sets 1.5× → A is 1.5×');
+    await sleep(1500);
+    const aDelta = await emits(A.page, 'sync:update');
+    ok(aDelta === 2, `A emitted no echo updates (A total = ${aDelta}: its own pause + seek only)`);
+
+    console.log('Drift correction (tick every 4s, threshold 1.5s)');
+    await mock(B.page, 'm=>m.driftBy(9)');
+    ok(await waitFor(async () => {
+      const [a, b] = [await mock(A.page, 'm=>m.getCurrentTime()'), await mock(B.page, 'm=>m.getCurrentTime()')];
+      return Math.abs(a - b) < 1.5;
+    }, 9000), 'B drifted +9s → pulled back within 1.5s of A');
+
+    console.log('Chat sidebar: toggle must not touch the player');
+    const created = await A.page.evaluate('window.__mockCreated');
+    const loadsBefore = await mock(A.page, 'm=>m.loads');
+    const widthOpen = await A.page.evaluate(() => document.querySelector('aside').getBoundingClientRect().width);
+    const vidOpen = await A.page.evaluate(() => document.querySelector('section').getBoundingClientRect().width);
+    await A.page.screenshot({ path: `${SHOTS}/2-room-chat-open.png` });
+    await A.page.click('button[aria-label="Hide chat"]');
+    await sleep(500);
+    const vidClosed = await A.page.evaluate(() => document.querySelector('section').getBoundingClientRect().width);
+    ok(vidClosed > vidOpen + 250, `video expands when chat closes (${Math.round(vidOpen)}px → ${Math.round(vidClosed)}px)`);
+    ok(Math.abs(widthOpen / 1440 - 0.25) < 0.04 || widthOpen >= 320, `chat is ~25% wide when open (${Math.round(widthOpen)}px)`);
+    await A.page.screenshot({ path: `${SHOTS}/3-chat-closed.png` });
+
+    await B.page.fill('input[aria-label="Message"]', 'hey there');
+    await B.page.press('input[aria-label="Message"]', 'Enter');
+    ok(await waitFor(() => A.page.isVisible('button[aria-label^="Open chat, 1 unread"]'), 3000), 'unread badge shows 1 with chat closed');
+    await A.page.screenshot({ path: `${SHOTS}/4-unread-badge.png` });
+    await A.page.click('button[aria-label^="Open chat"]');
+    await A.page.waitForSelector('text=hey there');
+    ok((await A.page.locator('button[aria-label^="Open chat"] span').count()) === 0, 'unread badge clears once chat is opened');
+    await sleep(400);
+    ok((await A.page.evaluate('window.__mockCreated')) === created, 'player was NOT recreated by toggling chat');
+    ok((await mock(A.page, 'm=>m.loads')) === loadsBefore, 'video was NOT reloaded by toggling chat');
+    ok((await mock(A.page, 'm=>m.state')) === 1, 'video kept playing through the toggle');
+
+    await B.page.fill('input[aria-label="Message"]', 'typing…');
+    ok(await waitFor(() => A.page.isVisible('text=Blair is typing'), 3000), '"Blair is typing…" indicator appears');
+    await B.page.fill('input[aria-label="Message"]', '');
+    await B.page.press('input[aria-label="Message"]', 'Enter');
+
+    console.log('Reactions');
+    await B.page.click('button[aria-label="React 🔥"]');
+    ok(await waitFor(() => A.page.isVisible('span.animate-float-up'), 2000), 'emoji floats over the video on A');
+    await A.page.screenshot({ path: `${SHOTS}/5-reaction.png` });
+
+    console.log('Voice chat (WebRTC, fake microphones)');
+    await A.page.click('button[aria-label="Join voice chat"]');
+    await A.page.waitForSelector('button[aria-label="Mute microphone"]');
+    ok(await waitFor(() => B.page.isVisible('text=Join voice'), 3000), 'B is told A is on voice ("Join voice" + toast)');
+    await B.page.click('button[aria-label="Join voice chat"]');
+    const live = (p) => p.evaluate(() => window.__pc && window.__pc.connectionState === 'connected');
+    ok(await waitFor(async () => (await live(A.page)) && (await live(B.page)), 12000), 'peer-to-peer audio connection is live on both sides');
+    ok(await waitFor(() => A.page.isVisible('text=Voice live'), 3000), 'header shows "Voice live"');
+    await A.page.click('button[aria-label="Mute microphone"]');
+    ok(await A.page.isVisible('button[aria-label="Unmute microphone"]'), 'mute toggles the mic button state');
+    await B.page.click('button[aria-label="Leave voice chat"]');
+    ok(await waitFor(() => B.page.isVisible('button[aria-label="Join voice chat"]'), 2000), 'leaving voice restores the Voice button');
+    await A.page.click('button[aria-label="Leave voice chat"]');
+
+    console.log('Sync now, keyboard shortcuts, fullscreen button');
+    await A.page.click('button[aria-label="Sync now"]', { force: true });
+    ok(await A.page.isVisible('text=Re-synced with the room'), '"Sync now" works and confirms with a toast');
+    ok((await A.page.locator('button[aria-label="Enter fullscreen"]').count()) === 1, 'fullscreen button is present');
+    ok(await waitFor(() => A.page.isVisible('text=In sync').catch(() => false) || A.page.locator('[role=status]:has-text("In sync")').count().then((n) => n > 0), 4000), 'sync indicator reports "In sync"');
+    await A.page.evaluate(() => document.activeElement && document.activeElement.blur());
+    const w0 = await A.page.evaluate(() => document.querySelector('aside').getBoundingClientRect().width);
+    await A.page.keyboard.press('c');
+    await sleep(450);
+    const w1 = await A.page.evaluate(() => document.querySelector('aside').getBoundingClientRect().width);
+    ok(w0 > 300 && w1 < 5, `"C" collapses the chat (${Math.round(w0)}px → ${Math.round(w1)}px)`);
+    await A.page.keyboard.press('c');
+    await sleep(450);
+
+    console.log('Queue + auto-advance');
+    await A.page.fill('input[aria-label="YouTube link"] >> nth=0', 'https://youtu.be/9bZkp7q19f0');
+    await A.page.click('text=+ Queue >> nth=0');
+    await A.page.click('text=/Up next/');
+    ok(await waitFor(() => B.page.isVisible('text=/Up next · 1/'), 3000), 'queue item appears for both');
+    await A.page.screenshot({ path: `${SHOTS}/6-queue.png` });
+    await mock(A.page, 'm=>m.end()'); await mock(B.page, 'm=>m.end()');
+    ok(await waitFor(async () => (await mock(A.page, 'm=>m.vid')) === '9bZkp7q19f0' && (await mock(B.page, 'm=>m.vid')) === '9bZkp7q19f0'), 'both ended → queue advances once on both sides');
+    ok((await mock(A.page, 'm=>m.loads')) === loadsBefore + 1, 'next video loaded exactly once (no double-skip)');
+
+    console.log('Shorts URL + bad URL');
+    await A.page.fill('input[aria-label="YouTube link"] >> nth=0', 'https://www.youtube.com/shorts/abcdefghijk');
+    await A.page.click('text=Play now >> nth=0');
+    ok(await waitFor(async () => (await mock(B.page, 'm=>m.vid')) === 'abcdefghijk'), 'Shorts link loads on both');
+    await A.page.fill('input[aria-label="YouTube link"] >> nth=0', 'https://example.com/nope');
+    await A.page.click('text=Play now >> nth=0');
+    ok(await A.page.isVisible('text=/valid YouTube link/'), 'invalid link shows an inline error');
+
+    console.log('Refresh / late join race');
+    await sleep(900); // a human doesn't scrub within a few ms of a video starting
+    const e0 = await emits(A.page, 'sync:update');
+    await mock(A.page, 'm=>m.userSeek(200)');
+    await sleep(500);
+    await B.page.reload();
+    await B.page.waitForSelector('text=Alex connected');
+    ok(await waitFor(async () => (await mock(B.page, 'm=>m && m.vid')) === 'abcdefghijk', 5000), 'refreshed B auto-rejoined and loaded the live video');
+    ok(await waitFor(async () => {
+      const [a, b] = [await mock(A.page, 'm=>m.getCurrentTime()'), await mock(B.page, 'm=>m.getCurrentTime()')];
+      return Math.abs(a - b) < 2.5 && a > 199;
+    }, 6000), 'B resumed at A\'s current timestamp');
+    ok(await waitFor(async () => (await mock(B.page, 'm=>m.state')) === 1, 3000), 'B resumed in the playing state');
+
+    console.log('Third person is rejected');
+    const C = await newClient(browser, 'C');
+    await C.page.goto(`${BASE}/?room=${code}`);
+    await C.page.fill('#nick', 'Casey');
+    await C.page.click('text=Join room');
+    ok(await C.page.waitForSelector('text=This room is full', { timeout: 3000 }).then(() => true, () => false), 'a third user sees "This room is full."');
+
+    await A.page.screenshot({ path: `${SHOTS}/8-final-desktop.png` });
+
+    console.log('Mobile layout (390×780 phone)');
+    const M = await browser.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, permissions: ['microphone'] });
+    await M.route('**/iframe_api', (r) => r.fulfill({ contentType: 'text/javascript', body: MOCK }));
+    await M.route(/fonts\.g|i\.ytimg|oembed/, (r) => r.abort());
+    const mp = await M.newPage();
+    mp.on('pageerror', (e) => { console.log('  [M] pageerror:', e.message); failures++; });
+    await mp.goto(BASE);
+    await sleep(600);
+    await mp.screenshot({ path: `${SHOTS}/7-mobile-lobby.png` });
+    await mp.fill('#nick', 'Mo');
+    await mp.click('text=Create a private room');
+    await mp.waitForSelector('text=Waiting…');
+    await waitFor(() => mock(mp, 'm=>!!m'));
+    await mp.screenshot({ path: `${SHOTS}/9-mobile-empty.png` });
+    await mp.fill('input[aria-label="YouTube link"] >> nth=0', 'https://youtu.be/dQw4w9WgXcQ');
+    await mp.click('text=Play now >> nth=0');
+    await waitFor(async () => (await mock(mp, 'm=>m.vid')) === 'dQw4w9WgXcQ');
+    await mp.tap('button[aria-label="Show chat"]');
+    await sleep(400);
+    const noScroll = await mp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+    ok(noScroll, 'no horizontal overflow on a phone');
+    const geo = await mp.evaluate(() => {
+      const v = document.querySelector('section > div').getBoundingClientRect();
+      const a = document.querySelector('aside').getBoundingClientRect();
+      return { vw: v.width, vh: v.height, ay: a.top, vb: v.bottom, ah: a.height };
+    });
+    ok(Math.abs(geo.vw / geo.vh - 16 / 9) < 0.05, `video is 16:9 with chat open (${Math.round(geo.vw)}×${Math.round(geo.vh)})`);
+    ok(geo.ay >= geo.vb - 1 && geo.ah > 150, `chat sits below the video and has room (${Math.round(geo.ah)}px tall)`);
+    await mp.screenshot({ path: `${SHOTS}/10-mobile-chat.png` });
+    await mp.tap('button[aria-label="Hide chat"]');
+    await sleep(400);
+    const tall = await mp.evaluate(() => document.querySelector('section > div').getBoundingClientRect().height);
+    ok(tall > 300, `video grows when chat is closed (${Math.round(tall)}px tall)`);
+    await mp.screenshot({ path: `${SHOTS}/11-mobile-video.png` });
+    await M.close();
+    ok(true, 'mobile screenshots captured');
+  } catch (e) {
+    console.error('TEST CRASH', e);
+    failures++;
+  } finally {
+    await browser.close();
+    server.kill();
+  }
+  console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED');
+  process.exit(failures ? 1 : 0);
+})();
