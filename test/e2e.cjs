@@ -192,6 +192,7 @@ const emits = (p, ev) => p.evaluate((e) => window.__emits.filter((x) => x === e)
     await A.page.fill('input[aria-label="YouTube link"] >> nth=0', 'https://www.youtube.com/shorts/abcdefghijk');
     await A.page.click('text=Play now >> nth=0');
     ok(await waitFor(async () => (await mock(B.page, 'm=>m.vid')) === 'abcdefghijk'), 'Shorts link loads on both');
+    ok(await waitFor(async () => (await A.page.inputValue('input[aria-label="YouTube link"] >> nth=0')) === ''), 'link box clears after a successful load');
     await A.page.fill('input[aria-label="YouTube link"] >> nth=0', 'https://example.com/nope');
     await A.page.click('text=Play now >> nth=0');
     ok(await A.page.isVisible('text=/valid YouTube link/'), 'invalid link shows an inline error');
@@ -209,6 +210,123 @@ const emits = (p, ev) => p.evaluate((e) => window.__emits.filter((x) => x === e)
       return Math.abs(a - b) < 2.5 && a > 199;
     }, 6000), 'B resumed at A\'s current timestamp');
     ok(await waitFor(async () => (await mock(B.page, 'm=>m.state')) === 1, 3000), 'B resumed in the playing state');
+
+    console.log('New features: timestamps, shortcuts, search, queue order, themes, GIFs, glow');
+    await B.page.waitForSelector('text=Alex connected');
+    await instrument(A.page); await instrument(B.page);
+    await sleep(900);
+    // chat tab must be visible for both
+    for (const c of [A, B]) {
+      const w = () => c.page.evaluate(() => document.querySelector('aside').getBoundingClientRect().width);
+      if ((await w()) < 100) { await c.page.keyboard.press('c'); await waitFor(async () => (await w()) > 250); }
+      ok((await w()) > 250, `${c.name}: chat sidebar is open`);
+      await c.page.click('button:text-is("Chat")');
+    }
+    // @timestamp pill seeks BOTH players
+    await A.page.fill('input[aria-label="Message"]', 'check this @3:20 out');
+    await A.page.press('input[aria-label="Message"]', 'Enter');
+    await B.page.waitForSelector('button[title="Jump both players to 3:20"]');
+    ok(true, '@3:20 renders as a clickable pill for the partner');
+    await B.page.click('button[title="Jump both players to 3:20"]');
+    ok(await waitFor(async () => {
+      const [a, b] = [await mock(A.page, 'm=>m.getCurrentTime()'), await mock(B.page, 'm=>m.getCurrentTime()')];
+      return a > 199 && a < 206 && b > 199 && b < 206;
+    }, 5000), 'clicking the pill moves both players to 3:20');
+    ok(await A.page.isVisible('button[title="Jump both players to 3:20"]'), 'sender sees the pill too');
+    // Drop timestamp button
+    await A.page.click('button[aria-label="Drop timestamp"]');
+    ok(/@3:\d\d $/.test(await A.page.inputValue('input[aria-label="Message"]')), 'Drop timestamp inserts @m:ss of the current time');
+    await A.page.fill('input[aria-label="Message"]', '');
+
+    // shortcuts: do not fire while typing, fire otherwise, overlay on ?
+    await A.page.focus('input[aria-label="Message"]');
+    const upd0 = await emits(A.page, 'sync:update');
+    await A.page.keyboard.type('j l m ? ');
+    await sleep(300);
+    ok((await emits(A.page, 'sync:update')) === upd0, 'J / L / M / ? typed in chat do not trigger shortcuts');
+    ok(!(await A.page.isVisible('[role="dialog"][aria-label="Keyboard shortcuts"]')), 'typing "?" in chat does not open the overlay');
+    await A.page.fill('input[aria-label="Message"]', '');
+    await A.page.evaluate(() => document.activeElement && document.activeElement.blur());
+    const t0 = await mock(A.page, 'm=>m.getCurrentTime()');
+    await A.page.keyboard.press('l');
+    ok(await waitFor(async () => (await mock(B.page, 'm=>m.getCurrentTime()')) > t0 + 8, 4000), 'L skips +10s on both players');
+    await A.page.keyboard.press('j');
+    ok(await waitFor(async () => Math.abs((await mock(B.page, 'm=>m.getCurrentTime()')) - t0) < 4, 4000), 'J skips back 10s on both players');
+    await A.page.keyboard.press('m');
+    ok(await waitFor(async () => (await mock(A.page, 'm=>m.isMuted()')) === true), 'M mutes the local video');
+    ok((await mock(B.page, 'm=>m.isMuted()')) === false, '…and only locally (partner unaffected)');
+    await A.page.keyboard.press('m');
+    await A.page.keyboard.press('?');
+    ok(await A.page.isVisible('[role="dialog"][aria-label="Keyboard shortcuts"]'), '? opens the shortcuts overlay');
+    await A.page.screenshot({ path: `${SHOTS}/9-shortcuts.png` });
+    await A.page.keyboard.press('Escape');
+    ok(await waitFor(async () => !(await A.page.isVisible('[role="dialog"][aria-label="Keyboard shortcuts"]'))), 'Esc closes the overlay');
+
+    // ambient glow
+    ok((await A.page.locator('[data-testid="ambient-glow"]').count()) === 1, 'ambient glow backdrop is rendered');
+
+    // search tab (stubbed API)
+    await A.ctx.route('**/api/search*', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ results: [
+      { videoId: 'sssssssss01', title: 'Stub result one', channel: 'Stub Chan', duration: '4:20' },
+      { videoId: 'sssssssss02', title: 'Stub result two', channel: 'Other Chan', duration: '1:02:03' },
+    ] }) }));
+    await A.page.click('button:text-is("Search")');
+    await A.page.fill('input[aria-label="Search YouTube"]', 'lofi');
+    await A.page.waitForSelector('text=Stub result one');
+    ok(await A.page.isVisible('text=Stub Chan') && await A.page.isVisible('text=4:20'), 'search results show title, channel and duration');
+    await A.page.screenshot({ path: `${SHOTS}/10-search.png` });
+    const results = A.page.locator('aside li:has-text("Stub result")');
+    await results.nth(0).locator('button:text-is("+ Queue")').click();
+    await results.nth(1).locator('button:text-is("+ Queue")').click();
+    await A.page.click('button:text-matches("Up next")');
+    ok(await waitFor(() => B.page.isVisible('text=/Up next · 2/'), 3000), 'both searched videos were queued for both users');
+    // queue reorder via move buttons → syncs
+    const order = (pg) => pg.$$eval('li[data-uid] p', (els) => els.map((e) => e.textContent).filter(Boolean));
+    await B.page.click('button:text-matches("Up next")');
+    const before = (await order(A.page)).join('|');
+    await A.page.click('button[aria-label="Move down"] >> nth=0');
+    ok(await waitFor(async () => (await order(B.page)).join('|') !== before && (await order(B.page)).join('|') === (await order(A.page)).join('|'), 3000), 'moving a queue item reorders it for the partner too');
+    await A.page.screenshot({ path: `${SHOTS}/11-queue-order.png` });
+    // drag and drop
+    const mid = (await order(A.page)).join('|');
+    const rows = A.page.locator('li[data-uid]');
+    await rows.nth(1).dragTo(rows.nth(0));
+    ok(await waitFor(async () => (await order(A.page)).join('|') !== mid && (await order(B.page)).join('|') === (await order(A.page)).join('|'), 3000), 'drag-and-drop reorders and syncs');
+    for (let i = 0; i < 2; i++) await A.page.click('button[aria-label="Remove"] >> nth=0');
+    ok(await waitFor(() => B.page.isVisible('text=/Up next(?! ·)/'), 3000), 'queue emptied again');
+
+    // GIFs: server only accepts Giphy https URLs
+    await A.page.click('button:text-is("Chat")');
+    await B.page.click('button:text-is("Chat")');
+    const gifRes = (url) => A.page.evaluate((u) => { window.__socket.emit('chat:gif', { url: u }); }, url);
+    await gifRes('https://evil.example.com/x.gif');
+    await gifRes('http://media.giphy.com/media/x/200.gif');
+    await gifRes('javascript:alert(1)');
+    await A.page.evaluate(() => window.__socket.emit('chat:gif', { url: 'https://media.giphy.com/media/abc/200.gif' }));
+    ok(await waitFor(() => B.page.locator('img[src="https://media.giphy.com/media/abc/200.gif"]').count().then((n) => n === 1), 3000), 'a Giphy GIF message arrives for the partner');
+    ok((await B.page.locator('img[src*="evil.example.com"]').count()) === 0 && (await B.page.locator('img[src^="http://"]').count()) === 0, 'non-Giphy / non-https GIF urls are rejected by the server');
+
+    // YouTube link in chat → rich card
+    await A.page.fill('input[aria-label="Message"]', 'watch https://youtu.be/9bZkp7q19f0 later');
+    await A.page.press('input[aria-label="Message"]', 'Enter');
+    ok(await B.page.waitForSelector('a[href="https://youtu.be/9bZkp7q19f0"][rel*="noopener"]', { timeout: 3000 }).then(() => true, () => false), 'links in chat are safe anchors');
+    ok(await B.page.waitForSelector('button:has-text("+ Queue") >> nth=0', { timeout: 3000 }).then(() => true, () => false), 'YouTube link shows a card with queue/play actions');
+
+    // themes + sound persistence
+    await A.page.click('button[aria-label="Settings"]');
+    await A.page.click('button[role="menuitemradio"]:has-text("Emerald")');
+    ok((await A.page.evaluate(() => document.documentElement.dataset.theme)) === 'emerald', 'choosing Emerald switches the theme');
+    ok((await A.page.evaluate(() => localStorage.getItem('viewr:theme'))) === 'emerald', 'theme is saved in localStorage');
+    await A.page.screenshot({ path: `${SHOTS}/12-theme-emerald.png` });
+    await A.page.click('button[role="menuitemcheckbox"]');
+    const soundStored = await A.page.evaluate(() => localStorage.getItem('viewr:sound'));
+    ok(soundStored !== null, `sound toggle is saved (${soundStored})`);
+    await A.page.keyboard.press('Escape');
+    await A.page.reload();
+    await A.page.waitForSelector('text=Blair connected');
+    ok((await A.page.evaluate(() => document.documentElement.dataset.theme)) === 'emerald', 'theme survives a refresh');
+    // restore default look for the remaining screenshots
+    await A.page.evaluate(() => { localStorage.setItem('viewr:theme', 'crimson'); document.documentElement.dataset.theme = 'crimson'; });
 
     console.log('Third person is rejected');
     const C = await newClient(browser, 'C');

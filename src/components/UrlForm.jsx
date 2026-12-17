@@ -41,14 +41,14 @@ export default function UrlForm({ onPlay, onQueue, large = false, hasVideo = tru
           }}
           placeholder="Paste a YouTube link…"
           aria-label="YouTube link"
-          className={`min-w-0 flex-1 rounded-full border border-white/10 bg-[#1F1F23] outline-none transition focus:border-white/30 ${
+          className={`min-w-0 flex-1 rounded-full border border-white/10 bg-field outline-none transition focus:border-white/30 ${
             large ? 'w-full px-4 py-3 text-sm' : 'px-3 py-2 text-[13px]'
           }`}
         />
         <div className={`flex gap-2 ${large ? 'w-full sm:w-auto' : ''}`}>
           <button
             disabled={busy || !value.trim()}
-            className={`rounded-full bg-[#FF0033] font-semibold text-white transition hover:bg-[#E6002E] disabled:opacity-40 ${
+            className={`rounded-full bg-accent font-semibold text-white transition hover:bg-accent-hover disabled:opacity-40 ${
               large ? 'flex-1 px-5 py-3 text-sm' : 'px-3.5 py-2 text-[13px]'
             }`}
           >
@@ -59,7 +59,7 @@ export default function UrlForm({ onPlay, onQueue, large = false, hasVideo = tru
               type="button"
               disabled={busy || !value.trim()}
               onClick={() => submit('queue')}
-              className={`rounded-full border border-white/10 bg-transparent font-semibold transition hover:bg-[#1F1F23] disabled:opacity-40 ${
+              className={`rounded-full border border-white/10 bg-transparent font-semibold transition hover:bg-field disabled:opacity-40 ${
                 large ? 'flex-1 px-5 py-3 text-sm' : 'px-3.5 py-2 text-[13px]'
               }`}
             >

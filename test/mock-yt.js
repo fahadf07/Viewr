@@ -41,6 +41,9 @@
     }
     getCurrentTime() { return this._cur(); }
     getPlayerState() { return this.state; }
+    isMuted() { return !!this._muted; }
+    mute() { this._muted = true; }
+    unMute() { this._muted = false; }
     getPlaybackRate() { return this.rate; }
     setPlaybackRate(r) {
       this.t = this._cur(); this.since = performance.now(); this.rate = r;

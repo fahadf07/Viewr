@@ -29,6 +29,8 @@ export function useSyncedPlayer({ socket, initialState }) {
   const resumeRef = useRef(() => {});
   const skipRef = useRef(() => {});
   const resyncRef = useRef(() => {});
+  const controlsRef = useRef({});
+  const [muted, setMuted] = useState(false); // local only — never synced
   const [syncState, setSyncState] = useState('idle'); // idle | synced | drifting | buffering
   const [videoId, setVideoId] = useState(initialState?.videoId ?? null);
   const [blocked, setBlocked] = useState(false);
@@ -218,6 +220,33 @@ export function useSyncedPlayer({ socket, initialState }) {
       resync();
     };
 
+    // User-facing controls (keyboard shortcuts, chat timestamp pills). Seeks are broadcast
+    // explicitly, under the same lock as remote commands so they can't echo back.
+    const doSeek = (t) => {
+      if (!ready || !loadedId || !server) return;
+      const target = Math.max(0, t);
+      lockUntil = now() + LOCK_MS;
+      guard(() => player.seekTo(target, true));
+      socket.emit('sync:update', { time: target, playing: server.playing, rate: server.rate });
+      remember({ ...server, time: target });
+    };
+    controlsRef.current = {
+      seekTo: doSeek,
+      seekBy: (delta) => doSeek(guard(() => player.getCurrentTime(), 0) + delta),
+      togglePlay: () => {
+        if (!ready || !loadedId) return;
+        const st = guard(() => player.getPlayerState(), -1);
+        // The resulting player event is a genuine user action, so it syncs through emitLocal().
+        guard(() => (st === PLAYING || st === BUFFERING ? player.pauseVideo() : player.playVideo()));
+      },
+      toggleMute: () => {
+        if (!ready) return;
+        guard(() => (player.isMuted() ? player.unMute() : player.mute()));
+        setMuted(guard(() => player.isMuted(), false));
+      },
+      getTime: () => guard(() => player.getCurrentTime(), 0),
+    };
+
     if (initialRef.current) remember(compensate(initialRef.current));
     socket.on('sync:state', onSyncState);
     socket.on('sync:tick', onTick);
@@ -289,6 +318,12 @@ export function useSyncedPlayer({ socket, initialState }) {
     error,
     apiError,
     syncState,
+    muted,
+    seekTo: useCallback((t) => controlsRef.current.seekTo?.(t), []),
+    seekBy: useCallback((d) => controlsRef.current.seekBy?.(d), []),
+    togglePlay: useCallback(() => controlsRef.current.togglePlay?.(), []),
+    toggleMute: useCallback(() => controlsRef.current.toggleMute?.(), []),
+    getTime: useCallback(() => controlsRef.current.getTime?.() ?? 0, []),
     resync: useCallback(() => resyncRef.current(), []),
     resume: useCallback(() => resumeRef.current(), []),
     skip: useCallback(() => skipRef.current(), []),

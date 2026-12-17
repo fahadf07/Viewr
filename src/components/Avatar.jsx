@@ -17,7 +17,7 @@ export default function Avatar({ user, size = 28, dim = false, ring = false }) {
       style={{ ...avatarStyle(user?.id || user?.name || '?'), width: size, height: size, fontSize: size * 0.42 }}
       className={`inline-flex shrink-0 items-center justify-center rounded-full font-semibold text-white transition-opacity ${
         dim ? 'opacity-40' : ''
-      } ${ring ? 'ring-2 ring-white/30 ring-offset-2 ring-offset-[#09090B]' : ''}`}
+      } ${ring ? 'ring-2 ring-white/30 ring-offset-2 ring-offset-canvas' : ''}`}
     >
       {initial}
     </span>

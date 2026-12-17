@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { socket, clientId, request } from '../lib/socket.js';
-import { fetchTitle } from '../lib/youtube.js';
 
 const SAVED_KEY = 'wt:session';
 
@@ -25,6 +24,7 @@ export function useRoom() {
   const [messages, setMessages] = useState([]);
   const [partnerTyping, setPartnerTyping] = useState(false);
   const [reactions, setReactions] = useState([]);
+  const [nowPlaying, setNowPlaying] = useState({ videoId: null, title: null, channel: null });
   const [connected, setConnected] = useState(socket.connected);
   const [booting, setBooting] = useState(() => !!loadSession());
   const sessionRef = useRef(null);
@@ -39,6 +39,7 @@ export function useRoom() {
     setUsers(res.users);
     setQueue(res.queue);
     setMessages(res.messages);
+    setNowPlaying({ videoId: res.state.videoId, title: res.state.title, channel: res.state.channel });
     setSession(s);
     const url = new URL(window.location.href);
     url.searchParams.set('room', res.code);
@@ -72,6 +73,7 @@ export function useRoom() {
     setQueue([]);
     setMessages([]);
     setReactions([]);
+    setNowPlaying({ videoId: null, title: null, channel: null });
     setPartnerTyping(false);
     const url = new URL(window.location.href);
     url.searchParams.delete('room');
@@ -105,6 +107,14 @@ export function useRoom() {
       setPartnerTyping(!!typing);
       if (typing) typingTimer.current = setTimeout(() => setPartnerTyping(false), 4000);
     };
+    const onSyncState = (st) =>
+      setNowPlaying((p) =>
+        p.videoId === st.videoId && p.title === st.title && p.channel === st.channel
+          ? p
+          : { videoId: st.videoId, title: st.title, channel: st.channel },
+      );
+    const onMeta = (m) =>
+      setNowPlaying((p) => (p.videoId === m.videoId ? { ...p, title: m.title, channel: m.channel } : p));
     const onReaction = (r) => {
       const item = { ...r, x: 8 + Math.random() * 80 };
       setReactions((prev) => [...prev.slice(-30), item]);
@@ -118,7 +128,11 @@ export function useRoom() {
     socket.on('chat:message', onMessage);
     socket.on('chat:typing', onTyping);
     socket.on('reaction', onReaction);
+    socket.on('sync:state', onSyncState);
+    socket.on('meta:update', onMeta);
     return () => {
+      socket.off('sync:state', onSyncState);
+      socket.off('meta:update', onMeta);
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off('room:users', onUsers);
@@ -156,20 +170,20 @@ export function useRoom() {
   }, [enter]);
 
   const loadUrl = useCallback(async (url) => {
-    const title = await fetchTitle(url);
-    const res = await request('video:load', { url, title });
+    const res = await request('video:load', { url });
     if (!res?.ok) throw new Error(res?.error || 'Could not load that video.');
   }, []);
 
   const addToQueue = useCallback(async (url) => {
-    const title = await fetchTitle(url);
-    const res = await request('queue:add', { url, title });
+    const res = await request('queue:add', { url });
     if (!res?.ok) throw new Error(res?.error || 'Could not add that video.');
     return res;
   }, []);
 
   const removeFromQueue = useCallback((uid) => socket.emit('queue:remove', { uid }), []);
   const playQueued = useCallback((uid) => socket.emit('queue:playnow', { uid }), []);
+  const moveInQueue = useCallback((uid, toIndex) => socket.emit('queue:move', { uid, toIndex }), []);
+  const sendGif = useCallback((url) => socket.emit('chat:gif', { url }), []);
 
   const setTyping = useCallback((typing) => {
     const t = typingSent.current;
@@ -218,6 +232,9 @@ export function useRoom() {
     addToQueue,
     removeFromQueue,
     playQueued,
+    moveInQueue,
+    sendGif,
+    nowPlaying,
     sendMessage,
     setTyping,
     react,

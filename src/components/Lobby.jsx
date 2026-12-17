@@ -43,15 +43,15 @@ export default function Lobby({ onCreate, onJoin }) {
   };
 
   const primary =
-    'w-full rounded-full bg-[#FF0033] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#E6002E] active:scale-[0.99] disabled:opacity-60';
+    'w-full rounded-full bg-accent px-4 py-3 text-sm font-semibold text-white transition hover:bg-accent-hover active:scale-[0.99] disabled:opacity-60';
   const secondary =
-    'w-full rounded-full border border-white/10 bg-transparent px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#1F1F23] active:scale-[0.99] disabled:opacity-60';
+    'w-full rounded-full border border-white/10 bg-transparent px-4 py-3 text-sm font-semibold text-white transition hover:bg-field active:scale-[0.99] disabled:opacity-60';
 
   return (
     <main className="flex h-full items-center justify-center overflow-y-auto p-4">
-      <div className="animate-pop-in w-full max-w-md rounded-2xl border border-white/10 bg-[#141416] p-6 sm:p-8">
+      <div className="animate-pop-in w-full max-w-md rounded-2xl border border-white/10 bg-panel p-6 sm:p-8">
         <div className="mb-8">
-          <span className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-[#1F1F23]">
+          <span className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-field">
             <svg viewBox="0 0 24 24" className="h-6 w-6 fill-white"><path d="M8 5v14l11-7z" /></svg>
           </span>
           <h1 className="text-3xl font-bold tracking-tight text-[#F5F5F7]">
@@ -62,7 +62,7 @@ export default function Lobby({ onCreate, onJoin }) {
           </p>
           <div className="mt-4 flex flex-wrap gap-1.5 text-[11px] text-[#8E8E93]">
             {['Perfect sync', 'Live chat', 'Voice', 'Shared queue'].map((t) => (
-              <span key={t} className="rounded-full border border-white/10 bg-[#1F1F23] px-2.5 py-1">{t}</span>
+              <span key={t} className="rounded-full border border-white/10 bg-field px-2.5 py-1">{t}</span>
             ))}
           </div>
         </div>
@@ -77,13 +77,13 @@ export default function Lobby({ onCreate, onJoin }) {
           autoFocus
           onChange={(e) => setName(e.target.value)}
           placeholder="e.g. Sam"
-          className="mb-5 w-full rounded-full border border-white/10 bg-[#1F1F23] px-4 py-3 text-base outline-none sm:text-sm transition focus:border-white/30"
+          className="mb-5 w-full rounded-full border border-white/10 bg-field px-4 py-3 text-base outline-none sm:text-sm transition focus:border-white/30"
         />
 
         {invited ? (
           <>
             <form onSubmit={join} className="space-y-3">
-              <p className="rounded-2xl border border-white/10 bg-[#1F1F23] px-5 py-4 text-sm text-[#F5F5F7]">
+              <p className="rounded-2xl border border-white/10 bg-field px-5 py-4 text-sm text-[#F5F5F7]">
                 You've been invited to room <span className="font-mono font-semibold tracking-widest">{code}</span>
               </p>
               <button className={primary} disabled={!!busy}>{busy === 'join' ? 'Joining…' : 'Join room'}</button>
@@ -108,9 +108,9 @@ export default function Lobby({ onCreate, onJoin }) {
                 maxLength={8}
                 placeholder="ROOM CODE"
                 aria-label="Room code"
-                className="min-w-0 flex-1 rounded-full border border-white/10 bg-[#1F1F23] px-4 py-3 font-mono text-sm tracking-[0.25em] outline-none transition focus:border-white/30"
+                className="min-w-0 flex-1 rounded-full border border-white/10 bg-field px-4 py-3 font-mono text-sm tracking-[0.25em] outline-none transition focus:border-white/30"
               />
-              <button className="rounded-full border border-white/10 bg-transparent px-5 text-sm font-semibold transition hover:bg-[#1F1F23] disabled:opacity-60" disabled={!!busy}>
+              <button className="rounded-full border border-white/10 bg-transparent px-5 text-sm font-semibold transition hover:bg-field disabled:opacity-60" disabled={!!busy}>
                 {busy === 'join' ? '…' : 'Join'}
               </button>
             </form>
@@ -118,7 +118,7 @@ export default function Lobby({ onCreate, onJoin }) {
         )}
 
         {error && (
-          <p role="alert" className="mt-4 rounded-2xl border border-white/10 bg-[#1F1F23] px-5 py-3 text-sm text-rose-300">{error}</p>
+          <p role="alert" className="mt-4 rounded-2xl border border-white/10 bg-field px-5 py-3 text-sm text-rose-300">{error}</p>
         )}
       </div>
     </main>

@@ -8,8 +8,8 @@ const canFullscreen = () =>
 const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
 
 const SYNC_LABEL = {
-  synced: ['In sync', 'bg-[#FF0033]'],
-  drifting: ['Catching up…', 'bg-[#FF0033] animate-pulse'],
+  synced: ['In sync', 'bg-accent'],
+  drifting: ['Catching up…', 'bg-accent animate-pulse'],
   buffering: ['Buffering…', 'bg-[#8E8E93] animate-pulse'],
 };
 
@@ -19,10 +19,10 @@ const SYNC_LABEL = {
  * the container; the iframe is never reloaded and playback is never interrupted.
  */
 export default function VideoStage({ initialState, reactions, onPlay, controlRef, onNotify }) {
-  const { mountRef, videoId, blocked, error, apiError, syncState, resync, resume, skip } = useSyncedPlayer({
-    socket,
-    initialState,
-  });
+  const {
+    mountRef, videoId, blocked, error, apiError, syncState, muted,
+    resync, resume, skip, seekTo, seekBy, togglePlay, toggleMute, getTime,
+  } = useSyncedPlayer({ socket, initialState });
   const stageRef = useRef(null);
   const [fullscreen, setFullscreen] = useState(false);
 
@@ -38,7 +38,11 @@ export default function VideoStage({ initialState, reactions, onPlay, controlRef
     onNotify?.('Re-synced with the room');
   }, [resync, onNotify]);
 
-  useImperativeHandle(controlRef, () => ({ toggleFullscreen, syncNow }), [toggleFullscreen, syncNow]);
+  useImperativeHandle(
+    controlRef,
+    () => ({ toggleFullscreen, syncNow, seekTo, seekBy, togglePlay, toggleMute, getTime }),
+    [toggleFullscreen, syncNow, seekTo, seekBy, togglePlay, toggleMute, getTime],
+  );
 
   useEffect(() => {
     const on = () => setFullscreen(fsElement() === stageRef.current);
@@ -53,12 +57,12 @@ export default function VideoStage({ initialState, reactions, onPlay, controlRef
   const [label, dot] = SYNC_LABEL[syncState] ?? [];
   const showPill = videoId && !error && label;
   const ctl =
-    'glass flex h-9 items-center gap-2 rounded-full px-3 text-xs font-medium text-[#F5F5F7] transition hover:bg-[#1F1F23] hover:text-[#F5F5F7]';
+    'glass flex h-9 items-center gap-2 rounded-full px-3 text-xs font-medium text-[#F5F5F7] transition hover:bg-field hover:text-[#F5F5F7]';
 
   return (
     <div
       ref={stageRef}
-      className="group relative h-full w-full overflow-hidden rounded-2xl border border-white/10 bg-black shadow-[0_0_60px_rgba(255,0,51,0.12)] [&:fullscreen]:rounded-none"
+      className="group relative h-full w-full overflow-hidden rounded-2xl border border-white/10 bg-black shadow-[0_0_60px_var(--glow)] [&:fullscreen]:rounded-none"
     >
       <div ref={mountRef} className="absolute inset-0 [&>iframe]:h-full [&>iframe]:w-full [&>div]:h-full [&>div]:w-full" />
 
@@ -94,6 +98,17 @@ export default function VideoStage({ initialState, reactions, onPlay, controlRef
               </svg>
               Sync now
             </button>
+            <button
+              onClick={toggleMute}
+              className={`${ctl} !px-0 w-9 justify-center`}
+              title={muted ? 'Unmute video (M)' : 'Mute video for you only (M)'}
+              aria-label={muted ? 'Unmute video' : 'Mute video'}
+            >
+              <svg viewBox="0 0 24 24" className="h-4 w-4 fill-none stroke-current" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M11 5L6 9H3v6h3l5 4V5z" />
+                {muted ? <path d="M22 9l-6 6M16 9l6 6" /> : <path d="M15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13" />}
+              </svg>
+            </button>
             {canFullscreen() && (
               <button
                 onClick={toggleFullscreen}
@@ -115,9 +130,9 @@ export default function VideoStage({ initialState, reactions, onPlay, controlRef
       )}
 
       {!videoId && !apiError && (
-        <div className="absolute inset-0 flex items-center justify-center overflow-y-auto bg-[#141416] p-6">
+        <div className="absolute inset-0 flex items-center justify-center overflow-y-auto bg-panel p-6">
           <div className="animate-pop-in w-full max-w-xl text-center">
-            <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-white/10 bg-[#1F1F23] text-[#F5F5F7]">
+            <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-white/10 bg-field text-[#F5F5F7]">
               <svg viewBox="0 0 24 24" className="h-8 w-8 fill-current"><path d="M8 5v14l11-7z" /></svg>
             </div>
             <h2 className="text-xl font-semibold tracking-tight text-[#F5F5F7]">What are we watching?</h2>
@@ -141,7 +156,7 @@ export default function VideoStage({ initialState, reactions, onPlay, controlRef
 
       {blocked && !error && (
         <button onClick={resume} className="absolute inset-0 flex items-center justify-center bg-black/55 backdrop-blur-sm">
-          <span className="animate-pop-in flex items-center gap-3 rounded-full bg-[#FF0033] px-6 py-4 text-base font-semibold text-white">
+          <span className="animate-pop-in flex items-center gap-3 rounded-full bg-accent px-6 py-4 text-base font-semibold text-white">
             <svg viewBox="0 0 24 24" className="h-5 w-5 fill-white"><path d="M8 5v14l11-7z" /></svg>
             Tap to join playback
           </span>

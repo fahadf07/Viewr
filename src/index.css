@@ -1,30 +1,61 @@
 @import 'tailwindcss';
 
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-panel: var(--panel);
+  --color-field: var(--field);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+}
+
 @theme {
   --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --animate-float-up: float-up 3.2s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
   --animate-pop-in: pop-in 0.25s ease-out both;
+  --animate-fade-in: fade-in 0.9s ease-out both;
   --animate-dot: dot 1.2s infinite ease-in-out;
 }
 
 @keyframes float-up {
-  0% { transform: translateY(0) scale(0.5); opacity: 0; }
-  10% { transform: translateY(-4vh) scale(1.1); opacity: 1; }
-  100% { transform: translateY(-55vh) scale(1.4) rotate(8deg); opacity: 0; }
+  0% { transform: translateY(0) scale(0.3); opacity: 0; }
+  10% { transform: translateY(-3vh) scale(1.45); opacity: 1; }
+  18% { transform: translateY(-6vh) scale(1); opacity: 1; }
+  100% { transform: translateY(-55vh) scale(1.25) rotate(8deg); opacity: 0; }
 }
 @keyframes pop-in {
   from { transform: translateY(6px) scale(0.97); opacity: 0; }
   to { transform: none; opacity: 1; }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
 }
 @keyframes dot {
   0%, 80%, 100% { opacity: 0.25; transform: translateY(0); }
   40% { opacity: 1; transform: translateY(-2px); }
 }
 
+/* Palettes — switched at runtime via <html data-theme="…"> */
+:root, [data-theme='crimson'] {
+  --canvas: #09090B; --panel: #141416; --field: #1F1F23;
+  --accent: #FF0033; --accent-hover: #E6002E; --glow: rgba(255, 0, 51, 0.12);
+}
+[data-theme='indigo'] {
+  --canvas: #07080F; --panel: #11131C; --field: #1B1E2B;
+  --accent: #6366F1; --accent-hover: #5558E6; --glow: rgba(99, 102, 241, 0.16);
+}
+[data-theme='rose'] {
+  --canvas: #0C080B; --panel: #171116; --field: #231A22;
+  --accent: #F43F8E; --accent-hover: #E02D7C; --glow: rgba(244, 63, 142, 0.14);
+}
+[data-theme='emerald'] {
+  --canvas: #060B09; --panel: #0F1613; --field: #18221D;
+  --accent: #10B981; --accent-hover: #0EA371; --glow: rgba(16, 185, 129, 0.14);
+}
+
 html, body, #root { height: 100%; }
 body {
   margin: 0;
-  background: #09090B;
+  background: var(--canvas);
   color: #F5F5F7;
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
@@ -47,14 +78,14 @@ input::placeholder { color: #8E8E93; }
 
 .btn-primary {
   border-radius: 9999px;
-  background: #FF0033;
+  background: var(--accent);
   padding: 0.6rem 1.25rem;
   font-size: 0.875rem;
   font-weight: 600;
   color: white;
   transition: background 0.15s;
 }
-.btn-primary:hover { background: #E6002E; }
+.btn-primary:hover { background: var(--accent-hover); }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-pop-in, .animate-dot { animation: none !important; }

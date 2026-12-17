@@ -5,6 +5,8 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { Server } from 'socket.io';
 import { parseYouTubeId } from '../shared/youtube.js';
+import { createApi } from './api.js';
+import { fetchVideoMeta } from './meta.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
@@ -46,7 +48,16 @@ function snapshot(room) {
   let time = s.time;
   if (s.videoId && s.playing) time += ((now() - s.updatedAt) / 1000) * s.rate;
   // serverNow lets clients compensate for network latency when they receive this snapshot.
-  return { videoId: s.videoId, title: s.title, time, playing: s.playing, rate: s.rate, seq: s.seq, serverNow: now() };
+  return {
+    videoId: s.videoId,
+    title: s.title,
+    channel: s.channel,
+    time,
+    playing: s.playing,
+    rate: s.rate,
+    seq: s.seq,
+    serverNow: now(),
+  };
 }
 
 const publicUsers = (room) =>
@@ -59,16 +70,36 @@ function pushSystem(room, text) {
   io.to(room.code).emit('chat:message', m);
 }
 
-function loadVideo(room, videoId, title) {
+function loadVideo(room, videoId, title, channel) {
   const s = room.state;
   s.videoId = videoId;
   s.title = title || null;
+  s.channel = channel || null;
   s.time = 0;
   s.playing = true;
   s.rate = 1;
   s.updatedAt = now();
   s.seq += 1;
   io.to(room.code).emit('sync:state', { ...snapshot(room), reload: true });
+  // Playback starts immediately; real title/channel are filled in as soon as oEmbed answers.
+  if (!title || !channel) enrichCurrent(room, videoId);
+}
+
+async function enrichCurrent(room, videoId) {
+  const meta = await fetchVideoMeta(videoId);
+  if (!meta || room.state.videoId !== videoId) return;
+  room.state.title = meta.title;
+  room.state.channel = meta.channel;
+  io.to(room.code).emit('meta:update', { videoId, title: meta.title, channel: meta.channel });
+}
+
+async function enrichQueued(room, itemUid, videoId) {
+  const meta = await fetchVideoMeta(videoId);
+  const item = meta && room.queue.find((q) => q.uid === itemUid);
+  if (!item) return;
+  item.title = meta.title;
+  item.channel = meta.channel;
+  io.to(room.code).emit('queue:update', room.queue);
 }
 
 function sanitizeTitle(t) {
@@ -134,7 +165,7 @@ io.on('connection', (socket) => {
       queue: [],
       messages: [],
       cleanup: null,
-      state: { videoId: null, title: null, time: 0, playing: false, rate: 1, updatedAt: now(), seq: 0 },
+      state: { videoId: null, title: null, channel: null, time: 0, playing: false, rate: 1, updatedAt: now(), seq: 0 },
     };
     rooms.set(code, room);
     ack(joinRoom(socket, room, String(clientId), cleanName(name)));
@@ -216,9 +247,8 @@ io.on('connection', (socket) => {
     if (!c) return reply({ ok: false, error: 'Not in a room.' });
     const id = parseYouTubeId(url);
     if (!id) return reply({ ok: false, error: "That doesn't look like a YouTube link." });
-    const t = sanitizeTitle(title);
-    loadVideo(c.room, id, t);
-    pushSystem(c.room, `${c.user.name} started ${t ? `“${t}”` : 'a new video'}`);
+    loadVideo(c.room, id, sanitizeTitle(title), null);
+    pushSystem(c.room, `${c.user.name} started a new video`);
     reply({ ok: true });
   });
 
@@ -232,7 +262,7 @@ io.on('connection', (socket) => {
     const next = room.queue.shift();
     if (next) {
       io.to(room.code).emit('queue:update', room.queue);
-      loadVideo(room, next.videoId, next.title);
+      loadVideo(room, next.videoId, next.title, next.channel);
     } else {
       s.playing = false;
       s.time = Math.max(0, s.time);
@@ -251,13 +281,26 @@ io.on('connection', (socket) => {
     if (!id) return reply({ ok: false, error: "That doesn't look like a YouTube link." });
     const t = sanitizeTitle(title);
     if (!c.room.state.videoId) {
-      loadVideo(c.room, id, t);
+      loadVideo(c.room, id, t, null);
       return reply({ ok: true, started: true });
     }
     if (c.room.queue.length >= 50) return reply({ ok: false, error: 'The queue is full.' });
-    c.room.queue.push({ uid: uid(), videoId: id, title: t, addedBy: c.user.name });
+    const item = { uid: uid(), videoId: id, title: t, channel: null, addedBy: c.user.name };
+    c.room.queue.push(item);
     io.to(c.room.code).emit('queue:update', c.room.queue);
+    enrichQueued(c.room, item.uid, id);
     reply({ ok: true });
+  });
+
+  socket.on('queue:move', ({ uid: itemUid, toIndex } = {}) => {
+    const c = ctx(socket);
+    if (!c || !Number.isInteger(toIndex)) return;
+    const q = c.room.queue;
+    const from = q.findIndex((x) => x.uid === itemUid);
+    if (from < 0) return;
+    const [item] = q.splice(from, 1);
+    q.splice(Math.max(0, Math.min(q.length, toIndex)), 0, item);
+    io.to(c.room.code).emit('queue:update', q);
   });
 
   socket.on('queue:remove', ({ uid: itemUid } = {}) => {
@@ -274,7 +317,7 @@ io.on('connection', (socket) => {
     if (!item) return;
     c.room.queue = c.room.queue.filter((q) => q.uid !== itemUid);
     io.to(c.room.code).emit('queue:update', c.room.queue);
-    loadVideo(c.room, item.videoId, item.title);
+    loadVideo(c.room, item.videoId, item.title, item.channel);
   });
 
   // ---- chat & reactions ----
@@ -284,6 +327,23 @@ io.on('connection', (socket) => {
     const t = String(text ?? '').trim().slice(0, 1000);
     if (!t) return;
     const m = { id: uid(), type: 'chat', from: c.user.id, name: c.user.name, text: t, at: now() };
+    c.room.messages.push(m);
+    if (c.room.messages.length > 200) c.room.messages.shift();
+    io.to(c.room.code).emit('chat:message', m);
+  });
+
+  // GIFs: only https URLs on Giphy's own domains are accepted, so nobody can embed arbitrary images.
+  socket.on('chat:gif', ({ url } = {}) => {
+    const c = ctx(socket);
+    if (!c) return;
+    let u;
+    try {
+      u = new URL(String(url));
+    } catch {
+      return;
+    }
+    if (u.protocol !== 'https:' || !/(^|\.)giphy\.com$/.test(u.hostname) || String(url).length > 400) return;
+    const m = { id: uid(), type: 'chat', kind: 'gif', from: c.user.id, name: c.user.name, text: '', url: u.href, at: now() };
     c.room.messages.push(m);
     if (c.room.messages.length > 200) c.room.messages.shift();
     io.to(c.room.code).emit('chat:message', m);
@@ -310,6 +370,9 @@ setInterval(() => {
     }
   }
 }, TICK_MS).unref();
+
+app.set('trust proxy', 1); // correct client IPs behind Render/Railway/etc. for rate limiting
+app.use('/api', createApi());
 
 if (isProd) {
   const dist = path.join(root, 'dist');

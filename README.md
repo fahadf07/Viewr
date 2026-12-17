@@ -17,7 +17,7 @@ To try it alone, open the invite link in a second browser window or a private wi
 ## Tests
 
 `npm run build && npx playwright install chromium && npm test`
-Runs two real browsers against the server with a mocked YouTube player and checks sync, anti-loop, drift correction, queue, chat and reconnects.
+Also `node --test test/unit.mjs` for the server unit tests. The e2e run uses two real browsers against the server with a mocked YouTube player and checks sync, anti-loop, drift correction, queue, chat and reconnects.
 
 ## Features
 
@@ -26,8 +26,22 @@ Runs two real browsers against the server with a mocked YouTube player and check
 - Latency-compensated sync (clock-offset estimate), live "In sync" indicator, **Sync now** button
 - Collapsible chat with typing indicator, grouped messages, unread badge and floating emoji reactions
 - **Voice chat** (peer-to-peer WebRTC audio; works best on https or localhost)
-- Fullscreen, keyboard shortcuts (**C** chat, **F** fullscreen, **M** mute, **S** sync now), toasts
+- **Ambient glow** behind the video (blurred thumbnail; YouTube's iframe pixels can't be sampled)
+- **Timestamps in chat:** type `@12:34` (or use the clock button) and it becomes a pill that jumps *both* players there
+- **Search YouTube inside the app**, rich queue cards (title, channel, thumbnail), **drag-and-drop** reordering synced live
+- Link cards for YouTube links in chat, and a **GIF picker** (Giphy)
+- **Themes** (Crimson, Obsidian Indigo, Midnight Rose, Emerald Cinema) and optional **sound effects**, saved in your browser
+- Fullscreen, toasts, and keyboard shortcuts (press **?** for the list): **Space** play/pause, **J / L** ∓10s, **M** mute video (local), **V** mute mic, **C** chat, **F** fullscreen, **S** sync now, **/** search. None fire while you type.
 - Responsive: on phones the chat sits under the video
+
+## Optional API keys
+
+Set as environment variables on your host (the app works without them):
+
+- `YOUTUBE_API_KEY`: YouTube Data API v3 key for reliable in-app search. Without it, search falls back to reading YouTube's results page, which is unofficial and can break.
+- `GIPHY_API_KEY`: enables the GIF picker. Without it the GIF button shows a "not configured" message.
+
+Titles and thumbnails come from YouTube's public oEmbed endpoint and need no key.
 
 ## How sync works
 
