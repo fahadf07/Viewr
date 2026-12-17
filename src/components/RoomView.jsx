@@ -3,6 +3,8 @@ import Avatar from './Avatar.jsx';
 import VideoStage from './VideoStage.jsx';
 import ChatPanel from './ChatPanel.jsx';
 import QueuePanel from './QueuePanel.jsx';
+import { REACTIONS } from '../../shared/reactions.js';
+import Emoji from './Emoji.jsx';
 import UrlForm from './UrlForm.jsx';
 import SearchPanel from './SearchPanel.jsx';
 import SettingsMenu from './SettingsMenu.jsx';
@@ -13,7 +15,7 @@ import { getTheme, setTheme } from '../lib/theme.js';
 import { thumbUrl } from '../lib/youtube.js';
 import { useVoice } from '../hooks/useVoice.js';
 
-const EMOJIS = ['👍', '😂', '😮', '❤️', '🔥', '👏', '😢'];
+const EMOJIS = REACTIONS;
 const DESKTOP = '(min-width: 1024px)';
 
 const Icon = ({ children, className = 'h-4 w-4' }) => (
@@ -300,9 +302,9 @@ export default function RoomView({ room }) {
                   key={e}
                   onClick={() => room.react(e)}
                   aria-label={`React ${e}`}
-                  className="rounded-full px-2 py-1 text-xl transition hover:scale-125 hover:bg-field active:scale-90"
+                  className="rounded-full px-1.5 py-1 text-[26px] leading-none transition hover:scale-125 hover:bg-field active:scale-90"
                 >
-                  {e}
+                  <Emoji e={e} />
                 </button>
               ))}
             </div>
@@ -347,9 +349,11 @@ export default function RoomView({ room }) {
                 <Icon><path d="M6 6l12 12M18 6L6 18" /></Icon>
               </button>
             </div>
-            {tab === 'search' ? (
+            {/* all panels stay mounted so drafts, scroll position and search results survive tab switches */}
+            <div className={tab === 'search' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
               <SearchPanel onPlay={room.loadUrl} onQueue={room.addToQueue} onNotify={notify} active={chatOpen && tab === 'search'} />
-            ) : tab === 'chat' ? (
+            </div>
+            <div className={tab === 'chat' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
               <ChatPanel
                 messages={messages}
                 me={session.me}
@@ -364,8 +368,10 @@ export default function RoomView({ room }) {
                 onQueueUrl={room.addToQueue}
                 onSendGif={room.sendGif}
                 onNotify={notify}
+                onReact={room.reactToMessage}
               />
-            ) : (
+            </div>
+            <div className={tab === 'queue' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
               <QueuePanel
                 queue={queue}
                 nowPlaying={room.nowPlaying}
@@ -376,7 +382,7 @@ export default function RoomView({ room }) {
                 onPlayUrl={room.loadUrl}
                 showForm={stacked}
               />
-            )}
+            </div>
           </div>
         </aside>
 

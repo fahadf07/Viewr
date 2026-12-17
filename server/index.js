@@ -4,6 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { Server } from 'socket.io';
+import { REACTIONS } from '../shared/reactions.js';
 import { parseYouTubeId } from '../shared/youtube.js';
 import { createApi } from './api.js';
 import { fetchVideoMeta } from './meta.js';
@@ -16,7 +17,7 @@ const isProd = process.env.NODE_ENV === 'production';
 const MAX_USERS = 2;
 const TICK_MS = 4000;
 const EMPTY_ROOM_TTL = 10 * 60 * 1000;
-const ALLOWED_REACTIONS = new Set(['👍', '😂', '😮', '❤️', '🔥', '👏', '😢']);
+const ALLOWED_REACTIONS = new Set(REACTIONS);
 const ALLOWED_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
@@ -353,6 +354,22 @@ io.on('connection', (socket) => {
     const c = ctx(socket);
     if (!c) return;
     socket.to(c.room.code).emit('chat:typing', { userId: c.user.id, typing: !!typing });
+  });
+
+  // iMessage-style reactions on a chat message: one per person, tap the same one again to remove it.
+  socket.on('chat:react', ({ id, emoji } = {}) => {
+    const c = ctx(socket);
+    if (!c || !ALLOWED_REACTIONS.has(emoji)) return;
+    const m = c.room.messages.find((x) => x.id === id && x.type === 'chat');
+    if (!m) return;
+    const rx = (m.reactions ??= {});
+    const had = (rx[emoji] ?? []).includes(c.user.id);
+    for (const k of Object.keys(rx)) {
+      rx[k] = rx[k].filter((u) => u !== c.user.id);
+      if (!rx[k].length) delete rx[k];
+    }
+    if (!had) (rx[emoji] ??= []).push(c.user.id);
+    io.to(c.room.code).emit('chat:reactions', { id: m.id, reactions: rx });
   });
 
   socket.on('reaction', ({ emoji } = {}) => {

@@ -125,6 +125,8 @@ export function useRoom() {
     socket.on('disconnect', onDisconnect);
     socket.on('room:users', onUsers);
     socket.on('queue:update', onQueue);
+    const onReactions = ({ id, reactions }) => setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, reactions } : m)));
+    socket.on('chat:reactions', onReactions);
     socket.on('chat:message', onMessage);
     socket.on('chat:typing', onTyping);
     socket.on('reaction', onReaction);
@@ -137,6 +139,7 @@ export function useRoom() {
       socket.off('disconnect', onDisconnect);
       socket.off('room:users', onUsers);
       socket.off('queue:update', onQueue);
+      socket.off('chat:reactions', onReactions);
       socket.off('chat:message', onMessage);
       socket.off('chat:typing', onTyping);
       socket.off('reaction', onReaction);
@@ -214,6 +217,7 @@ export function useRoom() {
     [setTyping],
   );
 
+  const reactToMessage = useCallback((id, emoji) => socket.emit('chat:react', { id, emoji }), []);
   const react = useCallback((emoji) => socket.emit('reaction', { emoji }), []);
 
   return {
@@ -236,6 +240,7 @@ export function useRoom() {
     sendGif,
     nowPlaying,
     sendMessage,
+    reactToMessage,
     setTyping,
     react,
   };

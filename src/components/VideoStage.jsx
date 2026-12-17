@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { socket } from '../lib/socket.js';
 import { useSyncedPlayer } from '../hooks/useSyncedPlayer.js';
+import Emoji from './Emoji.jsx';
 import UrlForm from './UrlForm.jsx';
 
 const canFullscreen = () =>
@@ -74,7 +75,7 @@ export default function VideoStage({ initialState, reactions, onPlay, controlRef
             style={{ left: `${r.x}%` }}
             className="animate-float-up absolute bottom-6 select-none text-5xl drop-shadow-[0_4px_12px_rgba(0,0,0,0.5)] sm:text-6xl"
           >
-            {r.emoji}
+            <Emoji e={r.emoji} />
           </span>
         ))}
       </div>

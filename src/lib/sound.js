@@ -50,7 +50,7 @@ function play(fn) {
   } catch { /* audio blocked or unsupported */ }
 }
 
-const REACTION_PITCH = { '👍': 660, '😂': 740, '😮': 520, '❤️': 587, '🔥': 784, '👏': 700, '😢': 440 };
+const REACTION_PITCH = { '😭': 440, '🧍‍♀️': 520, '👀': 660, '❤️': 587, '⁉️': 740, '🔥': 784, '😚': 700 };
 
 export const sounds = {
   /** partner joined / came back: soft two-note chime */

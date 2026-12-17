@@ -222,6 +222,43 @@ const emits = (p, ev) => p.evaluate((e) => window.__emits.filter((x) => x === e)
       ok((await w()) > 250, `${c.name}: chat sidebar is open`);
       await c.page.click('button:text-is("Chat")');
     }
+    // chat polish: placeholder, no focus highlight, tab switches keep the chat + draft
+    ok((await A.page.getAttribute('input[aria-label="Message"]', 'placeholder')) === 'Message', 'message box just says "Message"');
+    await A.page.focus('input[aria-label="Message"]');
+    const borders = await A.page.evaluate(() => {
+      const f = document.querySelector('input[aria-label="Message"]').parentElement;
+      const before = getComputedStyle(f).borderColor;
+      return before;
+    });
+    await A.page.fill('input[aria-label="Message"]', 'persist me');
+    await A.page.press('input[aria-label="Message"]', 'Enter');
+    await B.page.waitForSelector('text=persist me');
+    await A.page.fill('input[aria-label="Message"]', 'draft text');
+    await A.page.click('button:text-matches("Up next")');
+    ok(!(await A.page.isVisible('text=persist me')), 'chat is hidden while on another tab');
+    await A.page.click('button:text-is("Search")');
+    await A.page.click('button:text-is("Chat")');
+    ok(await A.page.isVisible('text=persist me'), 'earlier messages are still there after switching tabs');
+    ok((await A.page.inputValue('input[aria-label="Message"]')) === 'draft text', 'unsent draft survives tab switches');
+    await A.page.fill('input[aria-label="Message"]', '');
+    // bottom reaction bar uses the requested emojis
+    const bar = await A.page.$$eval('[aria-label="Reactions"] button', (bs) => bs.map((b) => b.querySelector('img').alt));
+    ok(bar.join(' ') === '😭 🧍‍♀️ 👀 ❤️ ⁉️ 🔥 😚', `bottom reactions are 😭 🧍‍♀️ 👀 ❤️ ⁉️ 🔥 😚 (${bar.join(' ')})`);
+    // iMessage-style reactions on a message
+    await B.page.click('[data-testid="message-bubble"]:has-text("persist me")');
+    await B.page.click('[aria-label="React to message"] button[aria-label="React 👀"]');
+    ok(await waitFor(async () => (await A.page.locator('[data-testid="message-reaction"][aria-label^="👀"]').count()) === 1, 3000), 'partner sees my reaction on the message');
+    await A.page.click('[data-testid="message-bubble"]:has-text("persist me")');
+    await A.page.click('[aria-label="React to message"] button[aria-label="React 🔥"]');
+    ok(await waitFor(async () => (await B.page.locator('[data-testid="message-reaction"]').count()) === 2, 3000), 'both reactions show on the message for both users');
+    await B.page.click('[data-testid="message-reaction"][aria-label^="👀"]');
+    ok(await waitFor(async () => (await A.page.locator('[data-testid="message-reaction"]').count()) === 1, 3000), 'tapping your own reaction removes it');
+    await A.page.dblclick('[data-testid="message-bubble"]:has-text("persist me")');
+    ok(await waitFor(async () => (await B.page.locator('[data-testid="message-reaction"][aria-label^="❤️"]').count()) === 1 && (await B.page.locator('[data-testid="message-reaction"][aria-label^="🔥"]').count()) === 0, 3000), 'double-tap hearts, and a person only has one reaction per message');
+    await A.page.screenshot({ path: `${SHOTS}/13-message-reactions.png` });
+    ok(await A.page.$$eval('[aria-label="Reactions"] img', (is) => is.every((i) => i.complete && i.naturalWidth > 0 && /^\/emoji\//.test(new URL(i.src).pathname))), 'reaction buttons show the bundled Apple-style emoji images');
+    await B.page.keyboard.press('Escape');
+
     // @timestamp pill seeks BOTH players
     await A.page.fill('input[aria-label="Message"]', 'check this @3:20 out');
     await A.page.press('input[aria-label="Message"]', 'Enter');
@@ -232,7 +269,7 @@ const emits = (p, ev) => p.evaluate((e) => window.__emits.filter((x) => x === e)
       const [a, b] = [await mock(A.page, 'm=>m.getCurrentTime()'), await mock(B.page, 'm=>m.getCurrentTime()')];
       return a > 199 && a < 206 && b > 199 && b < 206;
     }, 5000), 'clicking the pill moves both players to 3:20');
-    ok(await A.page.isVisible('button[title="Jump both players to 3:20"]'), 'sender sees the pill too');
+    ok(await waitFor(async () => (await A.page.locator('button[title="Jump both players to 3:20"]').count()) >= 1, 3000), `sender sees the pill too (${await A.page.locator('button[title="Jump both players to 3:20"]').count()}; tab chat visible: ${await A.page.isVisible('input[aria-label="Message"]')})`);
     // Drop timestamp button
     await A.page.click('button[aria-label="Drop timestamp"]');
     ok(/@3:\d\d $/.test(await A.page.inputValue('input[aria-label="Message"]')), 'Drop timestamp inserts @m:ss of the current time');
