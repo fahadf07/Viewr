@@ -1,62 +1,110 @@
 # Viewr
 
-Two people, one YouTube video, perfectly in sync, with a collapsible side chat.
+> **Watch together without the "3... 2... 1... go."**  
+> Real-time synchronized YouTube rooms for two people—complete with latency-compensated playback, peer-to-peer voice chat, live queue reordering, and a collapsible side chat.
 
-## Run it
+[![Node.js](https://img.shields.io/badge/Node.js-WebSockets%20%2B%20HTTP-339933?style=flat-square)](#)
+[![Socket.io](https://img.shields.io/badge/Realtime-Socket.io-010101?style=flat-square)](#)
+[![WebRTC](https://img.shields.io/badge/Voice-WebRTC%20P2P-2563EB?style=flat-square)](#)
+[![Playwright](https://img.shields.io/badge/Tested%20With-Playwright%20E2E-2EAD33?style=flat-square)](#)
+
+---
+
+## Why I Built It
+
+Most "watch together" tools either drift out of sync over time, echo state updates into feedback loops, or bury simple hangouts under bloated social feeds. **Viewr** focuses on a tight, low-friction two-person experience: spin up a private room in one click, share a link or 6-letter code, and watch—or scrub—through a YouTube queue together while chatting or talking over voice.
+
+---
+
+## Engineering Highlights & Skills Showcased
+
+| Area | What I Built | Technical Challenge & Approach |
+| :--- | :--- | :--- |
+| **Distributed State & Sync** | Authoritative room state over **Socket.io** with clock-offset estimation, periodic `sync:tick` reconciliation, and a manual **Sync now** action | Prevented echo/feedback loops using a **500ms remote-apply lock**, state deduplication, and a **buffering settle window**; detected seeks via position-jump polling since YouTube's iframe API lacks a native seek event |
+| **Real-Time Collaboration** | Shared **Up next** queue with live drag-and-drop reordering, instant `@12:34` clickable timestamps that jump both players, typing indicators, unread badges, and floating reactions | Kept room mutations consistent across concurrent actions while keeping the UI responsive |
+| **Peer-to-Peer Media** | Browser **WebRTC** voice chat with mute controls and STUN/TURN ICE configuration | Enabled low-latency audio without routing voice streams through the Node server, while handling network/HTTPS browser constraints cleanly |
+| **Media & UX Engineering** | YouTube search (Data API v3 with fallback scraper), public oEmbed metadata/thumbnails, Giphy picker, blurred-thumbnail ambient glow, 4 persisted themes, sound effects, and non-typing keyboard shortcuts | Worked around cross-origin iframe pixel restrictions for ambient lighting and prevented autoplay blocks with a **"Tap to join playback"** fallback |
+| **End-to-End & Unit Testing** | Automated **Playwright** multi-browser E2E suite + **Node test runner** (`node --test`) unit tests | Verified real multi-client sync, anti-loop behavior, drift correction, queue updates, chat, and reconnects against a live server with a mocked YouTube player |
+
+---
+
+## Quick Start
 
 ```bash
 npm install
-npm run dev          # http://localhost:3000  (Vite + server in one process)
+npm run dev          # http://localhost:3000 (Vite + server in one process)
 ```
 
-Production: `npm run build && npm start` (set `PORT` to change the port).
+For production:
 
-Open the app, click **Create a private room**, then send the invite link (or the 6-letter code) to your partner.
-To try it alone, open the invite link in a second browser window or a private window.
+```bash
+npm run build && npm start
+```
 
-## Tests
+Set `PORT` in your environment to run on a custom port.
 
-`npm run build && npx playwright install chromium && npm test`
-Also `node --test test/unit.mjs` for the server unit tests. The e2e run uses two real browsers against the server with a mocked YouTube player and checks sync, anti-loop, drift correction, queue, chat and reconnects.
+### Trying It Out
+1. Open the app and click **Create a private room**.
+2. Send your partner the **invite link** or **6-letter room code**.
+3. Testing solo? Open the invite link in a second browser window or incognito/private window.
 
-## Features
+---
 
-- One-click private rooms, invite link or 6-letter code, presence and avatars
-- Synced play, pause, seek, speed and video changes; shared "Up next" queue; Shorts / youtu.be links
-- Latency-compensated sync (clock-offset estimate), live "In sync" indicator, **Sync now** button
-- Collapsible chat with typing indicator, grouped messages, unread badge and floating emoji reactions
-- **Voice chat** (peer-to-peer WebRTC audio; works best on https or localhost)
-- **Ambient glow** behind the video (blurred thumbnail; YouTube's iframe pixels can't be sampled)
-- **Timestamps in chat:** type `@12:34` (or use the clock button) and it becomes a pill that jumps *both* players there
-- **Search YouTube inside the app**, rich queue cards (title, channel, thumbnail), **drag-and-drop** reordering synced live
-- Link cards for YouTube links in chat, and a **GIF picker** (Giphy)
-- **Themes** (Crimson, Obsidian Indigo, Midnight Rose, Emerald Cinema) and optional **sound effects**, saved in your browser
-- Fullscreen, toasts, and keyboard shortcuts (press **?** for the list): **Space** play/pause, **J / L** ∓10s, **M** mute video (local), **V** mute mic, **C** chat, **F** fullscreen, **S** sync now, **/** search. None fire while you type.
-- Responsive: on phones the chat sits under the video
+## Features at a Glance
 
-## Optional API keys
+- **Instant Private Rooms:** Invite link or 6-letter code, live presence, and avatars.
+- **Full Playback Sync:** Play, pause, seek, playback speed, and video switches stay aligned—supports standard watch links, `youtu.be`, and Shorts.
+- **Drift & Autoplay Resilience:** Clock-offset compensation, live **In sync** status, **Tap to join playback** when autoplay is blocked, and automatic skip/notice for embedding-restricted videos.
+- **Interactive Side Chat:** Grouped messages, typing indicators, unread counter, floating emoji reactions, YouTube link cards, Giphy GIF search, and `@MM:SS` timestamp pills that seek *both* viewers.
+- **Shared Queue:** Search YouTube directly in the app, inspect rich cards (title, channel, thumbnail), and drag-and-drop items in real time.
+- **P2P Voice Chat:** Direct WebRTC audio with quick mic toggle (`V`) and local video mute (`M`).
+- **Customization & Ergonomics:** Four saved themes (*Crimson*, *Obsidian Indigo*, *Midnight Rose*, *Emerald Cinema*), optional sound effects, responsive mobile layout (chat stacks below the video), and full keyboard shortcuts (`Space`, `J`/`L`, `M`, `V`, `C`, `F`, `S`, `/`, and `?` for help)—all ignored while typing in an input.
 
-Set as environment variables on your host (the app works without them):
+---
 
-- `YOUTUBE_API_KEY`: YouTube Data API v3 key for reliable in-app search. Without it, search falls back to reading YouTube's results page, which is unofficial and can break.
-- `GIPHY_API_KEY`: enables the GIF picker. Without it the GIF button shows a "not configured" message.
+## How Sync Works Under the Hood
 
-Titles and thumbnails come from YouTube's public oEmbed endpoint and need no key.
+- **Single Source of Truth:** The Node/Socket.io server maintains authoritative room state (`video`, `position`, `play/pause`, `speed`).
+- **Loop & Echo Prevention:** Clients emit `sync:update` only when local state diverges from server state, guarded by:
+  1. A **500ms lock** right after applying a remote command
+  2. **Deduplication** against known server state
+  3. **Settle windows** while a newly loaded video buffers
+- **Seek Detection:** Because YouTube's player does not emit a dedicated seek event, position jumps are detected and reconciled cleanly.
+- **Heartbeat Reconciliation:** Every `4s`, the server emits `sync:tick`; clients resync if drift exceeds `1.5s` or if play state/speed mismatches.
+- **Race-Free Joins & Refreshes:** Clients request live state (`sync:request`) once their player is ready rather than racing initial mount events.
 
-## How sync works
+---
 
-- The server (Socket.io) holds the single source of truth: video, position, play/pause, speed.
-- A client sends `sync:update` only when its player *differs* from the server state, so applying a partner's change never echoes back.
-  Three guards: a 500ms lock after applying a remote command, dedupe against server state, and a "settle" window while a new video buffers.
-- Seeks are detected by watching for position jumps (YouTube has no seek event).
-- Every 4s the server broadcasts `sync:tick`; clients correct if off by more than 1.5s, or if play state or speed disagrees.
-- Joining/refreshing pulls the live state (`sync:request`) once the player is ready, so there is no join race.
-- If the browser blocks autoplay, a "Tap to join playback" button appears. Videos with embedding disabled show a message and a Skip button.
+## Running Tests
 
-## Voice notes
+```bash
+# End-to-end tests (spins up server + two real Chromium browsers with a mocked YouTube player)
+npm run build && npx playwright install chromium && npm test
 
-Audio is peer-to-peer using public STUN servers. Most home networks connect fine; some strict corporate or mobile networks need a TURN server (add one to `ICE` in `src/hooks/useVoice.js`). Browsers only allow the microphone on https or localhost.
+# Server unit tests
+node --test test/unit.mjs
+```
 
-## Deploying
+---
 
-Any Node host that supports WebSockets (Render, Fly, Railway, a VPS). It is a single process with in-memory rooms, so run one instance.
+## Optional Environment Variables
+
+Viewr runs out of the box without API keys—video titles and thumbnails use YouTube's public **oEmbed** endpoint. Add these keys on your host to unlock extra features:
+
+| Variable | Purpose | Fallback Without Key |
+| :--- | :--- | :--- |
+| `YOUTUBE_API_KEY` | YouTube Data API v3 for reliable in-app search | Falls back to parsing YouTube search results (unofficial; may break if YouTube changes markup) |
+| `GIPHY_API_KEY` | Powers the in-app GIF picker | GIF button displays a "not configured" message |
+
+---
+
+## Voice & Network Notes
+
+- **STUN / TURN:** Audio uses peer-to-peer WebRTC with public STUN servers. Most home networks connect directly; strict corporate or mobile NATs may require a TURN server configured in `ICE` inside `src/hooks/useVoice.js`.
+- **Secure Contexts:** Browsers restrict microphone access to `https://` origins and `localhost`.
+
+---
+
+## Deployment
+
+Viewr runs as a **single Node.js process with in-memory room state**, making it a clean fit for any WebSocket-capable host—such as **Render**, **Fly.io**, **Railway**, or a **VPS**. Run a single instance per deployment so connected peers share the same in-memory room state.
